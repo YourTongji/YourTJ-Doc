@@ -27,8 +27,8 @@ sequenceDiagram
   participant B as 基类 HomeWidgetGlanceWidgetReceiver
   participant W as GlanceAppWidget
   S->>R: onEnabled（首次放置）
-  R->>B: 基类 pruneAndArmNext(catchUp=false)
-  B->>W: 渲染
+  R->>B: 基类 pruneAndArmNext(catchUp=false)（只重新设置闹钟）
+  S->>W: 系统绘制当前状态
   S->>R: onUpdate（闹钟到期 / 重启）
   R->>W: 刷新状态并重渲染
   S->>R: onReceive（系统驱动更新）

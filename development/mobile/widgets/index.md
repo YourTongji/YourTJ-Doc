@@ -9,7 +9,7 @@
 | 组件 | Android | iOS | HarmonyOS |
 | --- | --- | --- | --- |
 | 下一节课（NextClass） | 尺寸分档 Compact / WideCompact / Expanded | 仅 systemSmall | 2*2 / 2*4 |
-| 今日课表（TodaySchedule） | 中尺寸今日 + 大尺寸今日/明天双列 | systemMedium / systemLarge；中尺寸在今日课程不超过 2 门时并排显示明天 | 2*4 / 4*4 |
+| 今日课表（TodaySchedule） | 中尺寸今日 + 大尺寸今日/明天双列 | systemMedium / systemLarge；中尺寸在今日剩余课程不超过 2 门时并排显示明天 | 2*4 / 4*4 |
 | 课程时间线（CourseTimeline） | 可纵向 resize，带"今天/明天"切换按钮 | 无实现 | 2*4 / 4*4，带"今天/明天"切换按钮 |
 
 Android 三个组件是 [GlanceAppWidget](https://developer.android.com/develop/ui/compose/glance)，由 [`NextClassWidgetReceiver`](https://github.com/YourTongji/YourTJ-Hub/blob/dev/apps/mobile/packages/forum_app/android/app/src/main/kotlin/tj/yourtj/forum_app/widget/NextClassWidget.kt) / [`TodayScheduleWidgetReceiver`](https://github.com/YourTongji/YourTJ-Hub/blob/dev/apps/mobile/packages/forum_app/android/app/src/main/kotlin/tj/yourtj/forum_app/widget/TodayScheduleWidget.kt) / [`CourseTimelineWidgetReceiver`](https://github.com/YourTongji/YourTJ-Hub/blob/dev/apps/mobile/packages/forum_app/android/app/src/main/kotlin/tj/yourtj/forum_app/widget/CourseTimelineWidget.kt) 三个 receiver 托管，均继承 vendored home_widget 插件的 `HomeWidgetGlanceWidgetReceiver`；生命周期钩子与自排调度见 [Android Receiver 详解](/development/mobile/widgets/receivers)。iOS 只有一个 [WidgetBundle](https://developer.apple.com/documentation/widgetkit/widgetbundle)，内含 `NextClassWidget` 和 `TodayScheduleWidget` 两个 [StaticConfiguration](https://developer.apple.com/documentation/widgetkit/staticconfiguration)。HarmonyOS 的三种卡片共用 `ScheduleCard.ets` 一个渲染入口，由 `schedule_forms.json` 声明三个 form（NextClass / TodaySchedule / CourseTimeline），`ScheduleFormStore.ets` 读投影、算状态并刷新卡片，`ScheduleWidgetPlugin.ets` 实现 Flutter 侧 `home_widget` 通道。
