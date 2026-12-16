@@ -24,10 +24,9 @@ Receiver 是 Android 小组件的生命周期入口：组件的放置、更新�
 sequenceDiagram
   participant S as Android 系统
   participant R as Receiver
-  participant B as 基类 HomeWidgetGlanceWidgetReceiver
   participant W as GlanceAppWidget
   S->>R: onEnabled
-  R->>B: 基类 pruneAndArmNext(catchUp=false)（只重新设置闹钟）
+  R->>R: HomeWidgetScheduler.pruneAndArmNext(catchUp=false)（基类默认实现，只重新设置闹钟）
   S->>R: onUpdate
   R->>W: 刷新状态并重渲染
   S->>R: onReceive
