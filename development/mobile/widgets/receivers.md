@@ -18,7 +18,7 @@ Receiver 是 Android 小组件的生命周期入口：组件的放置、更新�
 | `onDeleted` | 删除了一个或多个实例（参数带被删实例的 appWidgetId 数组） |
 | `onDisabled` | 最后一个实例被移除，组件彻底退出桌面 |
 
-基类 `HomeWidgetGlanceWidgetReceiver` 已经实现了默认行为：`onEnabled` 调 `pruneAndArmNext(catchUp = false)`，按桥存的时刻表重新设置下一次闹钟（首次放置时系统会自己画当前状态，无需补更新）；`onUpdate` 对每个实例刷新 Glance 状态并重渲染。三个 receiver 只在需要补充语义时覆盖：
+基类 `HomeWidgetGlanceWidgetReceiver` 已经实现了默认行为：`onEnabled` 调 `pruneAndArmNext(catchUp = false)`，按桥存的时刻表重新设置下一次闹钟（首次放置时系统会触发一次更新，无需补更新）；`onUpdate` 对每个实例刷新 Glance 状态并重渲染。三个 receiver 只在需要补充语义时覆盖：
 
 ```mermaid
 sequenceDiagram
@@ -26,15 +26,14 @@ sequenceDiagram
   participant R as Receiver
   participant B as 基类 HomeWidgetGlanceWidgetReceiver
   participant W as GlanceAppWidget
-  S->>R: onEnabled（首次放置）
+  S->>R: onEnabled
   R->>B: 基类 pruneAndArmNext(catchUp=false)（只重新设置闹钟）
-  S->>W: 系统绘制当前状态
-  S->>R: onUpdate（闹钟到期 / 重启）
+  S->>R: onUpdate
   R->>W: 刷新状态并重渲染
-  S->>R: onReceive（系统驱动更新）
+  S->>R: onReceive
   R->>R: 仅 NextClass / CourseTimeline 重新设置闹钟
-  S->>R: onDeleted（删除若干实例）
-  S->>R: onDisabled（最后一个移除）
+  S->>R: onDeleted
+  S->>R: onDisabled
   R->>R: 仅 CourseTimeline 取消调度
 ```
 
