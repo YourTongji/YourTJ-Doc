@@ -9,30 +9,31 @@ Receiver 是 Android 小组件的生命周期入口：组件的放置、更新�
 
 数据从哪来、谁负责渲染见[概览](/development/mobile/widgets/)。
 
-系统按组件实例的生命周期调用四个钩子：
+系统通过 `AppWidgetProvider.onReceive` 按广播动作分发四个钩子：
 
 | 钩子 | 触发时机 |
 | --- | --- |
 | `onEnabled` | 该组件类型第一次在桌面被放置 |
 | `onUpdate` | 需要刷新：首次放置后、闹钟到点、重启恢复 |
-| `onDeleted` | 删除了一个或多个实例（参数带被删实例的 appWidgetId 数组） |
-| `onDisabled` | 最后一个实例被移除，组件彻底退出桌面 |
+| `onDeleted` | 删除了一个或多个实例 |
+| `onDisabled` | 最后一个实例被移除 |
 
-基类 `HomeWidgetGlanceWidgetReceiver` 已经实现了默认行为：`onEnabled` 调 `pruneAndArmNext(catchUp = false)`，按桥存的时刻表重新设置下一次闹钟（首次放置时系统会触发一次更新，无需补更新）；`onUpdate` 对每个实例刷新 Glance 状态并重渲染。三个 receiver 只在需要补充语义时覆盖：
+基类 `HomeWidgetGlanceWidgetReceiver` 已经实现了默认行为：`onEnabled` 调 `pruneAndArmNext(catchUp = false)`，按桥存的时刻表重新设置下一次闹钟（首次放置时系统会触发一次更新，无需补更新）；`onUpdate` 对每个实例刷新 Glance 状态并重渲染。四个钩子都由 `AppWidgetProvider.onReceive` 分发，`ACTION_APPWIDGET_UPDATE` 经 `super.onReceive` 才调到 `onUpdate`，所以子类覆盖 `onReceive` 时先 `super.onReceive` 会先完成渲染，再做自己的重排。三个 receiver 只在需要补充语义时覆盖：
 
 ```mermaid
 sequenceDiagram
   participant S as Android 系统
   participant R as Receiver
   participant W as GlanceAppWidget
-  S->>R: onEnabled
+  S->>R: onReceive（ACTION_APPWIDGET_ENABLED）→ onEnabled
   R->>R: HomeWidgetScheduler.pruneAndArmNext(catchUp=false)（基类默认实现，只重新设置闹钟）
-  S->>R: onUpdate
-  R->>W: 刷新状态并重渲染
-  S->>R: onReceive
-  R->>R: 仅 NextClass / CourseTimeline 重新设置闹钟
-  S->>R: onDeleted
-  S->>R: onDisabled
+  S->>R: onReceive（ACTION_APPWIDGET_UPDATE）
+  R->>R: super.onReceive → onUpdate（基类默认：刷新 Glance 状态）
+  R->>W: 重渲染
+  R->>R: NextClass：系统驱动时 pruneAndArmNext，随后 mergeAndArmNext 并入倒计时翻页点
+  R->>R: CourseTimeline：仅系统驱动时 pruneAndArmNext
+  S->>R: onReceive（ACTION_APPWIDGET_DELETED）→ onDeleted
+  S->>R: onReceive（ACTION_APPWIDGET_DISABLED）→ onDisabled
   R->>R: 仅 CourseTimeline 取消调度
 ```
 
@@ -54,7 +55,8 @@ sequenceDiagram
 
 代码在 [CourseTimelineWidget.kt](https://github.com/YourTongji/YourTJ-Hub/blob/dev/apps/mobile/packages/forum_app/android/app/src/main/kotlin/tj/yourtj/forum_app/widget/CourseTimelineWidget.kt) 末尾。生命周期钩子覆盖最全的一个：
 
-- `onEnabled` / `onUpdate` 走基类默认实现（`pruneAndArmNext` + 渲染）；午夜翻页由 Flutter 的 `updateTimesAfter` 排给三个 receiver。
+- `onEnabled` 走基类默认实现（`pruneAndArmNext` 重设下一次闹钟）
+- `onUpdate` 走基类渲染；午夜翻页由 Flutter 的 `updateTimesAfter` 排给三个 receiver。
 - `onReceive`：只在系统驱动更新（`ACTION_APPWIDGET_UPDATE` 且不带 `TRIGGERED_FROM_HOME_WIDGET`）时 `pruneAndArmNext(catchUp = false)` 按已存的表重新设置下一次闹钟。时间线没有倒计时，所以不解析投影、不调用 `mergeAndArmNext`。
 - `onDeleted`：清理被删实例的"显示明天"偏好（`course_timeline_show_tomorrow:<appWidgetId>`），组件删了偏好不残留。
 - `onDisabled`：`HomeWidgetScheduler.cancel` 取消调度，最后一个组件移除后不再空转。
@@ -65,4 +67,4 @@ sequenceDiagram
 
 - `HomeWidgetScheduledUpdateReceiver` 在 manifest 里监听 `BOOT_COMPLETED`、`MY_PACKAGE_REPLACED` 与 `SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED`，重启、重装或重新授予精确闹钟权限后调用 `rescheduleAll` 为所有 receiver 重新设置闹钟；应用未申请 `SCHEDULE_EXACT_ALARM`，闹钟不精确，可能被系统延迟。
 - iOS 侧没有 receiver 概念：WidgetKit 由系统统一调度，组件无需关心生命周期钩子，刷新时刻由 `Projection.timelineDates(after:)` 生成时间线条目。
-- HarmonyOS 侧也没有 receiver：Form Kit 负责卡片生命周期（`ScheduleFormAbility.ets` 的 `onAddForm` / `onUpdateForm` / `onFormEvent` / `onRemoveForm`），系统按 `schedule_forms.json` 的 00:00 与 `updateDuration` 定时刷新，App 写入后调 `refreshCards` 主动刷新。
+- HarmonyOS 侧也没有 receiver：Form Kit 负责卡片生命周期与交互回调（`ScheduleFormAbility.ets` 的 `onAddForm` / `onUpdateForm` / `onRemoveForm` 管理卡片，`onFormEvent` 处理切换按钮；"显示明天"偏好按 form id 存，`onRemoveForm` 时清理），系统按 `schedule_forms.json` 的 00:00 与 `updateDuration` 定时刷新，App 写入后调 `refreshCards` 主动刷新。

@@ -10,14 +10,14 @@
 | --- | --- | --- | --- |
 | 下一节课（NextClass） | 尺寸分档 Compact / WideCompact / Expanded | 仅 systemSmall | 2*2 / 2*4 |
 | 今日课表（TodaySchedule） | 中尺寸今日 + 大尺寸今日/明天双列 | systemMedium / systemLarge；中尺寸在今日非 unknown 且剩余课程不超过 2 门时并排显示明天 | 2*4 / 4*4 |
-| 课程时间线（CourseTimeline） | 可纵向 resize，带"今天/明天"切换按钮 | 无实现 | 2*4 / 4*4，带"今天/明天"切换按钮 |
+| 课程时间线（CourseTimeline） | 可 resize，带"今天/明天"切换按钮 | 无实现 | 2*4 / 4*4，带"今天/明天"切换按钮 |
 
 Android 三个组件是 [GlanceAppWidget](https://developer.android.com/develop/ui/compose/glance)，由 [`NextClassWidgetReceiver`](https://github.com/YourTongji/YourTJ-Hub/blob/dev/apps/mobile/packages/forum_app/android/app/src/main/kotlin/tj/yourtj/forum_app/widget/NextClassWidget.kt) / [`TodayScheduleWidgetReceiver`](https://github.com/YourTongji/YourTJ-Hub/blob/dev/apps/mobile/packages/forum_app/android/app/src/main/kotlin/tj/yourtj/forum_app/widget/TodayScheduleWidget.kt) / [`CourseTimelineWidgetReceiver`](https://github.com/YourTongji/YourTJ-Hub/blob/dev/apps/mobile/packages/forum_app/android/app/src/main/kotlin/tj/yourtj/forum_app/widget/CourseTimelineWidget.kt) 三个 receiver 托管，均继承 vendored home_widget 插件的 `HomeWidgetGlanceWidgetReceiver`；生命周期钩子与自排调度见 [Android Receiver 详解](/development/mobile/widgets/receivers)。iOS 只有一个 [WidgetBundle](https://developer.apple.com/documentation/widgetkit/widgetbundle)，内含 `NextClassWidget` 和 `TodayScheduleWidget` 两个 [StaticConfiguration](https://developer.apple.com/documentation/widgetkit/staticconfiguration)。HarmonyOS 的三种卡片共用 `ScheduleCard.ets` 一个渲染入口，由 `schedule_forms.json` 声明三个 form（NextClass / TodaySchedule / CourseTimeline），`ScheduleFormStore.ets` 读投影、算状态并刷新卡片，`ScheduleWidgetPlugin.ets` 实现 Flutter 侧 `home_widget` 通道。
 
 各端的渲染行为有几处刻意不同：
 
-- **已结束课程**：iOS 在展示层过滤——`Day.remaining(at:)` 只保留 `endAt > now` 的课程，已结束课程自动从列表消失；但状态计算走未过滤的完整天，以此区分"今日课程已结束"（finished）和"今天没课"（noClasses）。Android 不过滤全天列表，而是用 `current` 标记高亮正在进行的课程；HarmonyOS 同样渲染未过滤的当日课程，状态由 `nextClass` 计算，列表项不单独高亮。
-- **明天切换**：仅 Android 与 HarmonyOS 的 CourseTimeline 有逐组件的"今天/明天"切换（Android 按 appWidgetId 存偏好，HarmonyOS 按 form id 存偏好，删除组件时清理）。iOS 的明天内容只在今日课表组件内附带展示。
+- **已结束课程**：iOS 在展示层过滤——`Day.remaining(at:)` 只保留 `endAt > now` 的课程，已结束课程自动从列表消失；但状态计算走未过滤的完整天，以此区分"今日课程已结束"（finished）和"今天没课"（noClasses）。Android 不过滤全天列表，而是用 `current` 标记高亮状态机选中的课程（正在上的那门；课间或尚未开始时是下一门）；HarmonyOS 同样渲染未过滤的当日课程，状态由 `nextClass` 计算，列表项不单独高亮。
+- **明天切换**：仅 Android 与 HarmonyOS 的 CourseTimeline 有逐组件的"今天/明天"切换。iOS 的明天内容只在今日课表组件内附带展示。
 - **刷新驱动**：iOS 完全由 WidgetKit 时间线驱动；Android 依赖 Flutter 与 receiver 双方排的闹钟；HarmonyOS 依赖 Form Kit 的系统定时刷新（`schedule_forms.json` 声明 `scheduledUpdateTime: 00:00`、`updateDuration: 1`）加 App 写入后的主动刷新，见下节。
 - **可点击区域**：iOS 整个组件可点；Android 的列表区域（TodaySchedule 大尺寸、CourseTimeline 的 `LazyColumn`）内课程项不响应点击，标题等非列表区域可点；没有列表的 NextClass 与 TodaySchedule 中尺寸整块可点；HarmonyOS 整张卡片可点。
 
@@ -39,8 +39,8 @@ flowchart LR
 - **投影生成**：`ScheduleWidgetProjection.fromSnapshot`（`lib/src/campus_widget/schedule_widget_projection.dart`）把快照整理成 schema 2 投影：当日保留服务端权威结果，校历规则可靠时再推算未来七天；时区固定 `Asia/Shanghai`。`blocks` 字段随投影保存自定义格子，后续学校刷新时由 `withBlocks` 重新排布。
 - **写入触发点**：三处。
   - `_commitPersistent`（`lib/src/pages/campus/campus_state.dart`）：校园页刷新完成、四个白名单数据集齐全时，先落快照，再拉校历规则，最后经 `ScheduleWidgetBridge.write` 写入共享存储；桥写入前会把已保存的自定义格子重新叠上。两处失败都有容忍：校历规则拉取失败时保留权威快照、未来天按 unknown 发布；桥写入失败时异常被吞掉，快照本身仍可读。
-  - `setBlocks`（`timetable_memo_store.dart` 的 `timetableMemoProvider`）：自定义格子加载完成或变更时发布；桥读回当前投影、按账号作用域比对后重写，不依赖校园页刷新。
-  - 设置页「从离线课表刷新」（`lib/src/pages/settings/schedule_widget_settings_page.dart` 的 `_refresh`）：从已落盘快照重建投影并写入；首次刷新前需完成隐私确认。
+  - `setBlocks`（`timetable_memo_store.dart` 的 `timetableMemoProvider`）：自定义格子加载完成或变更时发布；桥把格子记入按账号作用域分的缓存，再读回当前投影，只有作用域一致且格子确有变化时才重写（投影不存在或作用域不匹配时不写，格子留待下一次 `write` 叠上），不依赖校园页刷新。
+  - 设置页「从离线课表刷新」（`lib/src/pages/settings/schedule_widget_settings_page.dart` 的 `_refresh`）：读已落盘快照并请求校历规则重建投影后写入（规则请求失败时未来天按 unknown 发布）；刷新前需完成隐私确认。
 - **共享存储**：App Group `group.tj.yourtj.forumApp.widgets`，是 Flutter 写投影、原生读投影的通道。该标识符仅 iOS 生效，即 [App Groups](https://developer.apple.com/documentation/xcode/configuring-app-groups) 共享容器；Android 侧插件忽略它，数据落在插件固定的 SharedPreferences 文件里；HarmonyOS 落在 Form Kit 的 GSKV preferences（`ScheduleFormStore.ets` 的 `yourtj_schedule_widget`）。原生解析失败一律按无投影处理。
 
 共享存储里的键：
@@ -60,7 +60,7 @@ flowchart LR
 - HarmonyOS 不排自定义闹钟：插件对 `scheduleWidgetUpdates` / `cancelScheduledWidgetUpdates` 直接返回 false，刷新由 Form Kit 的系统定时（`schedule_forms.json`）和 App 写入后的 `refreshCards` 驱动。
 - Android 三个 receiver 的生命周期钩子都走 vendored 插件的 `HomeWidgetGlanceWidgetReceiver` 基类（`onEnabled` 用 `pruneAndArmNext` 按桥存的时刻表设置下一次闹钟）。NextClass 还在 `onReceive` 里把倒计时翻页点经 `mergeAndArmNext` 合并进时刻表；CourseTimeline 在系统驱动更新时重新设置下一次闹钟，并在最后一个组件移除时取消调度。详见 [Android Receiver 详解](/development/mobile/widgets/receivers)。
 
-Android manifest 注册了 `HomeWidgetScheduledUpdateReceiver`，监听 `BOOT_COMPLETED`、`MY_PACKAGE_REPLACED` 与 `SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED`，重启或重装后闹钟恢复；未申请 `SCHEDULE_EXACT_ALARM`。MainActivity 启动时会调用 `publishScheduleWidgetPreviews`（仅 Android 15+ 生效）生成选择器预览，按安装时间缓存，失败则保留静态预览资源。
+Android manifest 注册了 `HomeWidgetScheduledUpdateReceiver`，监听 `BOOT_COMPLETED`、`MY_PACKAGE_REPLACED` 与 `SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED`，重启、重装或重新授予精确闹钟权限后闹钟恢复。MainActivity 启动时会调用 `publishScheduleWidgetPreviews`（仅 Android 15+ 生效）生成选择器预览，按安装时间缓存，失败则保留静态预览资源。
 
 ## 投影 schema（schema 2）
 
@@ -73,30 +73,30 @@ Dart 模型、Kotlin 解析器、Swift 解码器保留 schema 1 读路径：读 
 | 字段 | 读者 |
 | --- | --- |
 | `schemaVersion` / `timezone` | 各端解析时校验 |
-| `identity.siteKey` / `accountScope` / `bindingRevision` | 各端解析时校验非空后即丢弃，见下节 |
+| `identity.siteKey` / `accountScope` / `bindingRevision` | 原生解析时校验非空后即丢弃；Dart 保留 `accountScope` 用于作用域匹配，见下节 |
 | `generatedAt` | 各端读（过期判断、"更新于"） |
 | `schoolDate` | schema 1 读路径消费（Dart / Kotlin / Swift） |
 | `semester.id` | Dart / iOS 读入模型但未用于展示 |
 | `semester.week` | schema 1 读路径消费（Dart / Kotlin / Swift） |
 | `sectionTimes` | Dart 读回用于 `withBlocks` 重排自定义格子；原生不读（课程起止已带具体时间） |
 | `days[].date` / `kind` / `courses` | 各端读 |
-| `days[].week` | 各端读（表头"第 N 周"） |
+| `days[].week` | Android / iOS 读（表头"第 N 周"）；HarmonyOS 读入卡片数据但未展示 |
 | `days[].adjustmentLabel` | Android / iOS 读（调休标签、节假日标题）；HarmonyOS 不读 |
 | `days[].source` | Android / iOS 解码但未用于渲染；HarmonyOS 不读 |
-| `days[].holiday` | 派生标记（`kind == "holiday"` 的冗余写出），目前无读取方 |
-| `blocks` | 仅非空时写出；Dart `fromJson` / `withBlocks` 读回，用于后续学校刷新重排；原生不读 |
+| `days[].holiday` | 目前无读取方 |
+| `blocks` | Dart `fromJson` / `withBlocks` 读回，用于后续学校刷新重排；原生不读 |
 
-`days[].courses[]` 每门课：`stableId`（对 `名称|星期|节次|教室` 做 sha256 取前 16 位，调课日以源日期为前缀做种子，同一门课改期后 id 仍稳定）、`name`、`teacher`、`room`、`campus`、`startSection` / `endSection`、`startAt` / `endAt`（上海时区 ISO 串）、`colorSlot`（1–8，由 Dart 侧 `courseColorSlotFor(name)` 按课程名稳定分配）。自定义格子叠出的课程额外带 `custom: true`——Dart 侧用它在下一次重排时替换上一次叠加的格子课程，原生忽略该字段、按普通课程渲染。Android 侧 8 个槽位对应 `widget_colors.xml` 的色值资源，iOS 侧 8 个槽位在 Swift 里以硬编码的明/暗两套 RGB 数组镜像 web 端 `tokens.css` 的 `--gf-color-course-1..8`，HarmonyOS 侧对应 `color.json` 的 `course_slot_*`。
+`days[].courses[]` 每门课：`stableId`（对 `[源日期|]名称|星期|起始节|结束节|教室` 做 sha256 取前 16 位：当日服务端结果不带日期前缀，本地推算的未来天以源日期为前缀，补课/调课取原上课日，同一门课改期后 id 仍稳定）、`name`、`teacher`、`room`、`campus`、`startSection` / `endSection`、`startAt` / `endAt`（上海时区 ISO 串）、`colorSlot`（1–8：官方课程由 Dart 侧 `courseColorSlotFor(name)` 按课程名稳定分配，自定义格子沿用格子颜色）。自定义格子叠出的课程额外带 `custom: true`——Dart 侧用它在下一次重排时替换上一次叠加的格子课程，原生忽略该字段、按普通课程渲染。Android 侧 8 个槽位对应 `widget_colors.xml` 的色值资源，iOS 侧 8 个槽位在 Swift 里以硬编码的明/暗两套 RGB 数组镜像 web 端 `tokens.css` 的 `--gf-color-course-1..8`，HarmonyOS 侧对应 `color.json` 的 `course_slot_*`。
 
-`blocks[]` 每项：`id`、`title`、`place`、`colorSlot`（1–8）、`days`（1=周一 … 7=周日）、`start` / `end`（节次）、`weeks`（教学周，空数组表示每周重复）。
+`blocks` 仅非空时写出。`blocks[]` 每项：`id`、`title`、`place`、`colorSlot`（1–8）、`days`（1=周一 … 7=周日）、`start` / `end`（节次）、`weeks`（教学周，空数组表示每周重复）。
 
 ## 生命周期与隐私
 
 **隐私确认**。首次打开小组件设置页或从课表页添加小组件前，会弹隐私确认（`confirmScheduleWidgetPrivacy`，`lib/src/pages/settings/schedule_widget_settings_page.dart`；结果记在 SharedPreferences 的 `schedule_widget_privacy_ack`）。确认前设置页不刷新、课表页不请求 launcher 添加；校园页刷新仍按自身流程写入投影。
 
-**添加小组件**。课表页的小组件面板（`lib/src/pages/campus/timetable/campus_timetable_sheets.dart` 的 `_WidgetSheet`）在 Android 8+ 与 HarmonyOS 上可请求桌面添加：`ScheduleWidgetBridge.canRequestPin()` 探测支持后，`requestPin(kind)` 打开系统放置对话框（用户仍需确认）；iOS 没有该 API，面板只展示手动步骤。
+**添加小组件**。课表页的小组件面板（`lib/src/pages/campus/timetable/campus_timetable_sheets.dart` 的 `_WidgetSheet`）在 Android 8+ 与 HarmonyOS 上可请求桌面添加：`ScheduleWidgetBridge.canRequestPin()` 探测支持后，`requestPin(kind)` 在 Android 上打开 launcher 的放置对话框、在 HarmonyOS 上打开 Form Kit 的卡片管理界面（用户仍需确认）；iOS 没有该 API，面板只展示手动步骤。
 
-**身份字段不做比对**。`siteKey` 与 `accountScope` 是写入端对站点、账号作用域做 sha256 后截取前 16 位，`bindingRevision` 是快照里的服务端绑定版本号原样写入；原生解析后只校验非空即丢弃，不与当前账号比较。跨账号隔离不靠它，靠清除流程。
+**身份字段不做账号比对**。`siteKey` 与 `accountScope` 是写入端对站点、账号作用域做 sha256 后截取前 16 位，`bindingRevision` 是快照里的服务端绑定版本号原样写入；原生解析后只校验非空即丢弃。Dart 侧只用 `accountScope` 做作用域匹配：`setBlocks` 只在读回投影的 `accountScope` 与格子来源一致时重写，`_write` 按它取缓存的格子、只沿用同作用域投影里的 `blocks`。任何一端都不拿它与当前登录账号比较，跨账号隔离靠清除流程。
 
 **清除入口与终态**。`ScheduleWidgetBridge.clear(state:)` 删除投影和临时键、写入终态到 `schedule_widget_empty_state`、取消三个 receiver 的闹钟并触发一次刷新。终态有四个，各自有专属文案（各端一致）：
 
@@ -110,8 +110,10 @@ Dart 模型、Kotlin 解析器、Swift 解码器保留 schema 1 读路径：读 
 写入流程有三层保护：
 
 - **两段式落盘**：先写临时键 `schedule_widget_projection_pending`，读回并完整反序列化校验后才提升为正式键、清掉临时键，同时把 `empty_state` 置为 `ready`；写一半被杀进程不会留下半份数据。读到 `ready` 但无投影时各端都按"需要更新课表"渲染。
-- **代际隔离**：桥内 `generation` 计数器在 `clear` 或缓存 epoch 变化时递增；`write`、`setBlocks` 入队时记下代际，执行时与最新代际比对，作废旧账号排队中的写入。`prepareEnvironment` 与 `write` / `setBlocks` / `clear` 共用同一条串行队列。
+- **代际隔离**：桥内 `generation` 计数器在 `clear`、清除校园缓存（`clearCampusDeviceCache` 与 CacheCoordinator 的 campus 失效回调直接调 `bridge.invalidate()`）或 `offlineCacheEpochProvider` 变化时递增；`write`、`setBlocks` 入队时记下代际，执行时与最新代际比对，作废旧账号排队中的写入。`prepareEnvironment` 与 `write` / `setBlocks` / `clear` 共用同一条串行队列。
 - **站点切换清理**：`prepareEnvironment(site)` 在存储初始化时调用（`lib/src/storage/storage_providers.dart` 的 `storageBootstrapProvider`，dev 用 `https://dev.yourtj.de`，生产用 `https://f.yourtj.de`）。原生容器由开发与生产安装共享，站点与记录的 `schedule_widget_site` 不同时先 `_clear('needsData')` 再写入新站点。
+
+## 设置与存储占用
 
 背景透明度在设置页用滑块调整（0–15%，默认 9%），写入共享存储的 `schedule_widget_transparency_percent` 后触发组件刷新；连续手势的写入由 `schedule_widget_transparency.dart` 串行排序，旧写入不会覆盖新写入。
 
